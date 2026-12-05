@@ -64,12 +64,16 @@ SAVE_SCRIPT = """
         if (doc.rasterItems.length || doc.placedItems.length) {
             throw Error("Imported document contains raster or linked items.");
         }
-        var objects = doc.pathItems.length + doc.compoundPathItems.length + doc.textFrames.length;
+        var frames = [];
+        for (var i = 0; i < doc.textFrames.length; i++) {
+            frames.push(doc.textFrames[i].contents);
+        }
+        var objects = doc.pathItems.length + doc.compoundPathItems.length + frames.length;
         if (!objects) {
             throw Error("No editable objects were imported.");
         }
         var bounds = doc.artboards[0].artboardRect;
-        return [Math.abs(bounds[2] - bounds[0]), Math.abs(bounds[1] - bounds[3]), objects];
+        return [Math.abs(bounds[2] - bounds[0]), Math.abs(bounds[1] - bounds[3]), objects, frames.sort()];
     }
     function verify(data, width, height) {
         if (width !== null && (Math.abs(data[0] - width) > 0.3 ||
@@ -84,6 +88,9 @@ SAVE_SCRIPT = """
         source = app.open(new File(job.svg));
         var before = inspect(source);
         verify(before, job.width, job.height);
+        if (job.hasLiveText && before[3].length === 0) {
+            throw Error("Illustrator did not import the SVG text as editable text.");
+        }
         var options = new IllustratorSaveOptions();
         options.pdfCompatible = true;
         source.saveAs(new File(job.ai), options);
@@ -95,7 +102,10 @@ SAVE_SCRIPT = """
         if (after[2] !== before[2]) {
             throw Error("Editable object count changed after reopening the AI file.");
         }
-        return after.join("|");
+        if (after[3].length !== before[3].length || after[3].join("\\u001F") !== before[3].join("\\u001F")) {
+            throw Error("Editable text changed after reopening the AI file.");
+        }
+        return after.slice(0, 3).join("|");
     } finally {
         if (reopened !== null) reopened.close(SaveOptions.DONOTSAVECHANGES);
         if (source !== null) source.close(SaveOptions.DONOTSAVECHANGES);
@@ -141,6 +151,14 @@ def desktop_ai_destination(svg, desktop, project_name):
     return desktop / "ai_blueprint" / date.today().isoformat() / f"{stem}.ai"
 
 
+def has_live_text(node):
+    if node.get("display") == "none" or node.get("visibility") in ("hidden", "collapse"):
+        return False
+    if node.tag == tag("text"):
+        return any(text.strip() for text in node.itertext())
+    return node.tag in (tag("svg"), tag("g")) and any(has_live_text(child) for child in node)
+
+
 def save_ai(svg, output, width_mm=None, *, replace=False, open_after=False, unique=False):
     svg = svg.resolve()
     output = output.absolute() if unique else output.resolve()
@@ -175,7 +193,7 @@ def save_ai(svg, output, width_mm=None, *, replace=False, open_after=False, uniq
         write_svg(root, source)
         illustrator = connect()
         payload = {"svg": source.as_posix(), "ai": native.as_posix(),
-                   "width": expected[0], "height": expected[1]}
+                   "width": expected[0], "height": expected[1], "hasLiveText": has_live_text(root)}
         script = SAVE_SCRIPT.replace("PAYLOAD", json.dumps(payload, ensure_ascii=True))
         try:
             result = illustrator.DoJavaScript(script)

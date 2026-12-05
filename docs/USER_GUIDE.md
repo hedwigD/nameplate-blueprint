@@ -26,7 +26,7 @@
 
 ## 4. SVG와 Illustrator 파일 저장
 
-1. **SVG** 보기에서 도면만 확인하고 **SVG 저장**을 누릅니다. SVG에는 선, 원, 사각형, 곡선 경로, 글자와 그룹을 담을 수 있습니다. 글자가 윤곽 경로로 저장된 경우 Illustrator에서 윤곽과 배치를 선택해 수정할 수 있습니다. 문자 편집이 필요하면 Illustrator에서 텍스트를 다시 입력합니다.
+1. **SVG** 보기에서 도면만 확인하고 **SVG 저장**을 누릅니다. 새 도면에서 확실히 판독한 한글·영문과 숫자는 Illustrator의 **문자 도구(T)**로 직접 수정할 수 있습니다. 로고 레터링과 특수 자형은 윤곽으로 편집할 수 있습니다. 기존에 윤곽으로 생성한 도면은 편집 가능한 텍스트를 얻으려면 다시 생성하세요.
 2. Illustrator에서 **파일 → 열기**로 SVG를 엽니다. 레이어 패널에서 필요한 그룹을 선택하고 글자, 로고, 타공과 인쇄선을 검토합니다. 실제 가로·세로와 기계에서 사용할 경로를 확인합니다.
 3. 앱에서 **Illustrator .ai 저장**을 누르면 바탕화면의 `ai_blueprint/연도-월-일/도면 이름.ai`에 저장하고 Illustrator에서 엽니다. 날짜는 저장하는 날을 기준으로 하고, 파일명은 도면 제목을 사용합니다. 같은 이름의 파일이 있으면 `(2)`, `(3)`처럼 번호를 붙입니다. Illustrator에서 직접 저장할 때는 **파일 → 다른 이름으로 저장**에서 Adobe Illustrator(`.ai`)를 선택합니다. [Adobe 지원 파일 형식](https://helpx.adobe.com/illustrator/desktop/get-started/learn-the-basics/supported-file-formats-in-illustrator.html)
 

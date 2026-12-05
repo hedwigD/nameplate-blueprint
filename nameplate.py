@@ -90,7 +90,9 @@ def view_box(root):
 def write_svg(root, output):
     check_vectors(root)
     output.parent.mkdir(parents=True, exist_ok=True)
-    ET.indent(root, space="  ")
+    # Indenting inline spans can insert visible spaces between adjacent runs of text.
+    if not any(root.iter(tag("text"))):
+        ET.indent(root, space="  ")
     with TemporaryDirectory(dir=output.parent) as directory:
         staged = Path(directory) / "drawing.svg"
         ET.ElementTree(root).write(staged, encoding="utf-8", xml_declaration=True)
