@@ -53,7 +53,7 @@ class Project:
         return self.root / "reference.png"
 
     @classmethod
-    def create(cls, library, name, source):
+    def create(cls, library, name, source, *, reference=None):
         name = name.strip()
         if not name:
             raise ValueError("프로젝트 이름을 입력하세요.")
@@ -62,6 +62,8 @@ class Project:
         original = folder / f"photo{source.suffix.lower()}"
         database = folder / "project.sqlite"
         shutil.copy2(source, original)
+        if reference is not None:
+            shutil.copyfile(reference, folder / "reference.png")
         with closing(sqlite3.connect(database)) as db, db:
             db.executescript(SCHEMA)
             db.execute("INSERT INTO project VALUES (?, ?)", (name, original.name))

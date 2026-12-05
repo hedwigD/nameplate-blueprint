@@ -1,4 +1,4 @@
-from math import hypot
+from math import hypot, isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -15,6 +15,24 @@ def open_photo(path):
     if image.isNull():
         raise ValueError(f"사진을 열 수 없습니다. {reader.errorString()}")
     return image
+
+
+def render_pdf_page(document, index):
+    page = document[index]
+    try:
+        size = page.get_size()
+        if not all(isfinite(side) and side > 0 for side in size):
+            raise ValueError("PDF 페이지 크기를 확인할 수 없습니다.")
+        bitmap = page.render(scale=2400 / max(size), rev_byteorder=True)
+        try:
+            image = QImage(bitmap.buffer, bitmap.width, bitmap.height, bitmap.stride, QImage.Format.Format_RGB888)
+            if image.isNull():
+                raise ValueError("PDF 페이지를 이미지로 열 수 없습니다.")
+            return image.copy()
+        finally:
+            bitmap.close()
+    finally:
+        page.close()
 
 
 def prepare_photo(image, points=(), max_side=1400):

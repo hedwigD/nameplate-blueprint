@@ -1,2 +1,3 @@
 PySide6-Essentials==6.12.0
+pypdfium2==5.13.0
 pywin32>=311,<400; sys_platform == "win32"

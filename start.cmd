@@ -1,6 +1,6 @@
 @echo off
 setlocal
-set "PATH=%LOCALAPPDATA%\Programs\OpenAI\Codex\bin;%PATH%"
+set "PATH=%LOCALAPPDATA%\Programs\OpenAI\Codex\bin;%~dp0.codex-cli\bin;%PATH%"
 if not exist "%~dp0.venv\Scripts\python.exe" (
     echo Please run install.ps1 first. See docs\INSTALL.md.
     exit /b 1

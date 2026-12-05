@@ -2,18 +2,24 @@
 
 import argparse
 import json
+import ntpath
 import os
+import re
 import sys
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
+from itertools import chain, count
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unicodedata import normalize
 from xml.etree import ElementTree as ET
 
-from nameplate import physical_size, svg_tree, view_box, write_svg
+from nameplate import XLINK, physical_size, svg_tree, tag, view_box, write_svg
 
 
 PROG_ID = "Illustrator.Application"
+GENERIC_TITLES = {"svg", "drawing", "nameplate", "nameplate drawing", "도면", "명판", "명판 도면"}
 
 
 @dataclass(frozen=True)
@@ -113,11 +119,36 @@ def read_artboard(message, expected):
     return data
 
 
-def save_ai(svg, output, width_mm=None, *, replace=False, open_after=False):
-    svg, output = svg.resolve(), output.resolve()
+def file_stem(value):
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]', " ", normalize("NFC", value))
+    stem = " ".join(cleaned.split())[:80].strip(" .")
+    if stem.lower().endswith(".ai"):
+        stem = stem[:-3].rstrip(" .")
+    return f"_{stem}" if stem and ntpath.isreserved(stem) else stem
+
+
+def desktop_ai_destination(svg, desktop, project_name):
+    root = svg_tree(svg.read_text(encoding="utf-8-sig"))
+    headings = (group.findtext(tag("title"), "") for group in root.iter(tag("g"))
+                if "heading" in group.get("id", "").lower())
+    texts = ("".join(node.itertext()) for node in root.iter(tag("text")))
+    for label in chain((root.findtext(tag("title"), ""),), headings, texts):
+        stem = file_stem(label)
+        if stem.casefold() not in GENERIC_TITLES and any(character.isalnum() for character in stem):
+            break
+    else:
+        stem = file_stem(project_name) or "명판 도면"
+    return desktop / "ai_blueprint" / date.today().isoformat() / f"{stem}.ai"
+
+
+def save_ai(svg, output, width_mm=None, *, replace=False, open_after=False, unique=False):
+    svg = svg.resolve()
+    output = output.absolute() if unique else output.resolve()
     if output.suffix.lower() != ".ai":
         raise ValueError("출력 파일은 .ai 확장자를 사용하세요.")
-    if output.exists() and not replace:
+    if unique and replace:
+        raise ValueError("자동 파일명과 덮어쓰기를 동시에 지정할 수 없습니다.")
+    if output.exists() and not (replace or unique):
         raise ValueError("출력 파일이 이미 있습니다. 새 이름을 지정하세요.")
     root = svg_tree(svg.read_text(encoding="utf-8-sig"))
     width_attribute = root.get("width", "").strip()
@@ -136,6 +167,11 @@ def save_ai(svg, output, width_mm=None, *, replace=False, open_after=False):
     with TemporaryDirectory(prefix="nameplate-ai-", dir=output.parent) as directory:
         staging = Path(directory)
         source, native = staging / "drawing.svg", staging / "drawing.ai"
+        # Illustrator's SVG importer requires XLink for reused shapes.
+        for shape in root.iter(tag("use")):
+            href = shape.attrib.pop("href", None)
+            if href is not None:
+                shape.set(f"{{{XLINK}}}href", href)
         write_svg(root, source)
         illustrator = connect()
         payload = {"svg": source.as_posix(), "ai": native.as_posix(),
@@ -151,6 +187,17 @@ def save_ai(svg, output, width_mm=None, *, replace=False, open_after=False):
         # Windows rename without replace also protects against a file created during conversion.
         if replace:
             os.replace(native, output)
+        elif unique:
+            for index in count(1):
+                candidate = output if index == 1 else output.with_name(f"{output.stem} ({index}){output.suffix}")
+                if candidate.exists() or candidate.is_symlink():
+                    continue
+                try:
+                    native.rename(candidate)
+                except FileExistsError:
+                    continue
+                output = candidate
+                break
         else:
             native.rename(output)
 
@@ -161,7 +208,7 @@ def save_ai(svg, output, width_mm=None, *, replace=False, open_after=False):
         except Exception:
             warning = "AI 파일은 저장됐습니다. Illustrator에서 저장한 파일을 직접 열어 주세요."
     return {"width_pt": board.width, "height_pt": board.height,
-            "editable_objects": board.objects, "warning": warning}
+            "editable_objects": board.objects, "warning": warning, "output": str(output)}
 
 
 def main(argv=None):
@@ -169,11 +216,13 @@ def main(argv=None):
     parser.add_argument("svg", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--width-mm", type=Decimal)
-    parser.add_argument("--replace", action="store_true")
+    naming = parser.add_mutually_exclusive_group()
+    naming.add_argument("--replace", action="store_true")
+    naming.add_argument("--unique", action="store_true")
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args(argv)
     try:
-        data = save_ai(args.svg, args.output, args.width_mm, replace=args.replace, open_after=args.open)
+        data = save_ai(args.svg, args.output, args.width_mm, replace=args.replace, open_after=args.open, unique=args.unique)
     except (ValueError, OSError, ET.ParseError, ArithmeticError) as error:
         print(json.dumps({"error": str(error)}), file=sys.stderr)
         return 1

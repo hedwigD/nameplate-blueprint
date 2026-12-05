@@ -3,8 +3,10 @@ import sqlite3
 import sys
 from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
 
+from pypdfium2 import PdfDocument, PdfiumError
 from PySide6.QtCore import QProcess, QStandardPaths, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
@@ -15,8 +17,8 @@ from PySide6.QtWidgets import (
 
 from nameplate import DraftRequest, physical_size, svg_tree, write_svg
 
-from .illustrator import available as illustrator_available
-from .imaging import Canvas, open_photo, prepare_photo, save_reference, svg_preview
+from .illustrator import available as illustrator_available, desktop_ai_destination
+from .imaging import Canvas, open_photo, prepare_photo, render_pdf_page, save_reference, svg_preview
 from .jobs import DraftJob
 from .projects import Project
 
@@ -190,21 +192,55 @@ class MainWindow(QMainWindow):
             self.recent.addItem(row)
 
     def new_project(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "명판 사진 선택", "",
-                                                   "사진 (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff)")
+        filename, _ = QFileDialog.getOpenFileName(
+            self, "명판 사진 또는 PDF 선택", "",
+            "사진 및 PDF (*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff *.pdf);;PDF (*.pdf)",
+        )
         if not filename:
             return
         file = Path(filename)
-        name, confirmed = QInputDialog.getText(self, "새 프로젝트", "프로젝트 이름", text=file.stem)
-        if not confirmed:
-            return
         try:
-            photo = open_photo(file)
-            project = Project.create(self.library, name, file)
+            if file.suffix.lower() == ".pdf":
+                imported = self.import_pdf(file)
+                if imported is None:
+                    return
+                project, photo = imported
+            else:
+                name, confirmed = QInputDialog.getText(self, "새 프로젝트", "프로젝트 이름", text=file.stem)
+                if not confirmed:
+                    return
+                photo = open_photo(file)
+                project = Project.create(self.library, name, file)
             self.load_project(project, photo)
             self.refresh_projects()
+        except PdfiumError as error:
+            self.show_error(f"PDF를 열거나 페이지를 불러올 수 없습니다. {error}")
         except DATA_ERRORS as error:
             self.show_error(error)
+
+    def import_pdf(self, file):
+        with PdfDocument(file) as document:
+            pages = len(document)
+            if not pages:
+                raise ValueError("PDF에 불러올 페이지가 없습니다.")
+            page = 1
+            if pages > 1:
+                page, confirmed = QInputDialog.getInt(self, "PDF 페이지 선택", f"불러올 페이지 (1–{pages})", 1, 1, pages)
+                if not confirmed:
+                    return None
+            suggested = file.stem if pages == 1 else f"{file.stem} - {page}쪽"
+            name, confirmed = QInputDialog.getText(self, "새 프로젝트", "프로젝트 이름", text=suggested)
+            if not confirmed:
+                return None
+            photo = render_pdf_page(document, page - 1)
+
+        with TemporaryDirectory(prefix="nameplate-pdf-") as directory:
+            source = Path(directory) / "page.png"
+            reference = Path(directory) / "reference.png"
+            save_reference(photo, source)
+            save_reference(prepare_photo(photo), reference)
+            project = Project.create(self.library, name, source, reference=reference)
+        return project, photo
 
     def open_directory(self):
         folder = QFileDialog.getExistingDirectory(self, "명판 프로젝트 폴더")
@@ -416,28 +452,21 @@ class MainWindow(QMainWindow):
         source = self.result_path()
         if source is None or self.ai_process is not None or self.job is not None:
             return
-        file, _ = QFileDialog.getSaveFileName(
-            self, "Illustrator .ai 저장", str(source.with_name("nameplate.ai")), "Illustrator (*.ai)",
-            options=QFileDialog.Option.DontConfirmOverwrite,
-        )
-        if not file:
+        try:
+            desktop = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
+            if not desktop:
+                raise ValueError("Windows 바탕화면 위치를 찾을 수 없습니다.")
+            destination = desktop_ai_destination(source, Path(desktop), self.project.name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+        except DATA_ERRORS as error:
+            self.show_error(error)
             return
-        destination = Path(file)
-        if not destination.suffix:
-            destination = destination.with_suffix(".ai")
-        args = [str(source), str(destination), "--open"]
-        if destination.exists():
-            answer = QMessageBox.question(self, "AI 파일 덮어쓰기", f"{destination.name}을 덮어쓸까요?",
-                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                                          QMessageBox.StandardButton.No)
-            if answer != QMessageBox.StandardButton.Yes:
-                return
-            args.append("--replace")
+        args = [str(source), str(destination), "--unique", "--open"]
         if self.width_mm.value() > 0:
             args.extend(["--width-mm", str(self.width_mm.value())])
         process = QProcess(self)
         self.ai_process = process
-        process.finished.connect(lambda code, _status: self.finish_ai_export(code, destination))
+        process.finished.connect(self.finish_ai_export)
         process.errorOccurred.connect(self.ai_process_error)
         process.setWorkingDirectory(str(Path(__file__).resolve().parent.parent))
         self.status.setText("Illustrator에서 도면을 열고 AI로 저장·재열기 검증 중입니다.")
@@ -451,7 +480,7 @@ class MainWindow(QMainWindow):
             self.release_ai_process()
             self.show_error(message)
 
-    def finish_ai_export(self, code, destination):
+    def finish_ai_export(self, code, _exit_status):
         process = self.ai_process
         if process is None:
             return
@@ -462,7 +491,8 @@ class MainWindow(QMainWindow):
             if code:
                 raise ValueError(json.loads(stderr).get("error", "Illustrator 저장에 실패했습니다."))
             result = json.loads(stdout)
-            self.status.setText(result["warning"] or f"AI 저장 완료 · {destination.name} · Illustrator에서 열었습니다.")
+            status = result["warning"] or "AI 저장 완료 · Illustrator에서 열었습니다."
+            self.status.setText(f"{status} · {result['output']}")
         except (ValueError, KeyError) as error:
             self.show_error(stderr.strip() if code and not stderr.startswith("{") else error)
 

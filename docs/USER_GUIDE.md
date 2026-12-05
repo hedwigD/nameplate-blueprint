@@ -5,7 +5,7 @@
 ## 1. 프로젝트 만들기
 
 1. `start.cmd`를 실행하고 **새 프로젝트**를 누릅니다.
-2. 원본 사진을 선택하고 프로젝트 이름을 입력합니다. 같은 작업을 이어갈 때는 **최근 프로젝트**에서 이름을 더블 클릭하거나 **프로젝트 열기**에서 폴더를 고릅니다.
+2. 원본 사진이나 PDF를 선택하고 프로젝트 이름을 입력합니다. 여러 장짜리 PDF는 도면이 있는 페이지를 선택합니다. PDF 페이지는 정면 이미지로 준비되며, 필요하면 판 모서리를 선택해 잘라낼 수 있습니다. 같은 작업을 이어갈 때는 **최근 프로젝트**에서 이름을 더블 클릭하거나 **프로젝트 열기**에서 폴더를 고릅니다.
 
 ![처음 실행한 명판 도면 작업실과 새 프로젝트 버튼](images/start.png)
 
@@ -28,7 +28,7 @@
 
 1. **SVG** 보기에서 도면만 확인하고 **SVG 저장**을 누릅니다. SVG에는 선, 원, 사각형, 곡선 경로, 글자와 그룹을 담을 수 있습니다. 글자가 윤곽 경로로 저장된 경우 Illustrator에서 윤곽과 배치를 선택해 수정할 수 있습니다. 문자 편집이 필요하면 Illustrator에서 텍스트를 다시 입력합니다.
 2. Illustrator에서 **파일 → 열기**로 SVG를 엽니다. 레이어 패널에서 필요한 그룹을 선택하고 글자, 로고, 타공과 인쇄선을 검토합니다. 실제 가로·세로와 기계에서 사용할 경로를 확인합니다.
-3. **파일 → 다른 이름으로 저장**에서 Adobe Illustrator(`.ai`)를 선택합니다. 앱의 **Illustrator .ai 저장** 버튼이 활성화되어 있다면 앱에서 바로 저장할 수도 있습니다. [Adobe 지원 파일 형식](https://helpx.adobe.com/illustrator/desktop/get-started/learn-the-basics/supported-file-formats-in-illustrator.html)
+3. 앱에서 **Illustrator .ai 저장**을 누르면 바탕화면의 `ai_blueprint/연도-월-일/도면 이름.ai`에 저장하고 Illustrator에서 엽니다. 날짜는 저장하는 날을 기준으로 하고, 파일명은 도면 제목을 사용합니다. 같은 이름의 파일이 있으면 `(2)`, `(3)`처럼 번호를 붙입니다. Illustrator에서 직접 저장할 때는 **파일 → 다른 이름으로 저장**에서 Adobe Illustrator(`.ai`)를 선택합니다. [Adobe 지원 파일 형식](https://helpx.adobe.com/illustrator/desktop/get-started/learn-the-basics/supported-file-formats-in-illustrator.html)
 
 ![SVG 도면만 표시하고 SVG 저장 버튼을 보여 주는 화면](images/svg.png)
 

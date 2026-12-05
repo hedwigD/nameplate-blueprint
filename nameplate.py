@@ -221,12 +221,8 @@ def codex_draft(photo, width, height, output, effort, brief, model=None):
     with TemporaryDirectory() as directory:
         folder = Path(directory)
         command = prepare_draft(request, folder)
-        try:
-            result = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL,
-                                    capture_output=True, timeout=240, check=False)
-        except subprocess.TimeoutExpired as error:
-            record_usage(output, error.stdout, model, effort, started, "timeout")
-            raise ValueError("Codex가 240초 안에 도면을 반환하지 않았습니다.") from error
+        result = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL,
+                                capture_output=True, check=False)
         review = save_draft(request, folder, result.returncode, result.stdout, result.stderr, started)
     print(review)
 
@@ -258,7 +254,7 @@ def main():
             print(json.dumps(counts, sort_keys=True))
         else:
             codex_draft(args.photo, args.width, args.height, args.output, args.effort, args.brief, args.model)
-    except (OSError, ValueError, ET.ParseError, ArithmeticError, subprocess.TimeoutExpired) as error:
+    except (OSError, ValueError, ET.ParseError, ArithmeticError) as error:
         cli.exit(1, f"{error}\n")
     return 0
 
