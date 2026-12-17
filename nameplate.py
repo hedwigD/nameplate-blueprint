@@ -1,9 +1,11 @@
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal
@@ -14,6 +16,7 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent
 DRAFT_PROMPT = ROOT / "prompts" / "nameplate-v1.md"
+DEFAULT_EFFORT = "medium"
 SVG = "http://www.w3.org/2000/svg"
 INKSCAPE = "http://www.inkscape.org/namespaces/inkscape"
 XLINK = "http://www.w3.org/1999/xlink"
@@ -132,23 +135,28 @@ def build(artwork, output, width_mm):
     write_svg(root, output)
 
 
-def record_usage(output, stdout, model, effort, started, status):
-    usage = None
+def record_usage(output, stdout, model, effort, started, status, *, phases=None):
+    usage = Counter()
     for line in (stdout or b"").splitlines():
         try:
             event = json.loads(line)
         except ValueError:
             continue
         if isinstance(event, dict) and event.get("type") == "turn.completed":
-            usage = event.get("usage")
+            values = event.get("usage")
+            if isinstance(values, dict):
+                usage.update({key: value for key, value in values.items() if type(value) is int})
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.with_suffix(".usage.json").write_text(json.dumps({
+    report = {
         "model": model or "CLI default",
         "effort": effort,
         "elapsed_seconds": round(perf_counter() - started, 2),
         "status": status,
-        "usage": usage,
-    }, indent=2) + "\n", encoding="utf-8")
+        "usage": dict(usage) or None,
+    }
+    if phases is not None:
+        report["phases"] = phases
+    output.with_suffix(".usage.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)
@@ -162,10 +170,41 @@ class DraftRequest:
     model: str | None = None
 
 
-def prepare_draft(request, folder):
-    cli = shutil.which("codex")
+@dataclass(frozen=True)
+class CodexInvocation:
+    args: list[str]
+    prompt: bytes
+
+
+def find_codex():
+    if sys.platform == "win32":
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            standalone = Path(local_app_data) / "Programs" / "OpenAI" / "Codex" / "bin" / "codex.exe"
+            if standalone.is_file():
+                return str(standalone)
+        bundled = ROOT / ".codex-cli" / "bin" / "codex.exe"
+        if bundled.is_file():
+            return str(bundled)
+        return shutil.which("codex.exe")
+    return shutil.which("codex")
+
+
+def codex_command(request, folder, prompt, schema, images):
+    cli = find_codex()
     if cli is None:
-        raise ValueError("Codex CLI 실행 경로와 로그인을 확인하세요.")
+        raise ValueError("Codex CLI를 찾을 수 없습니다. 앱 상단의 Codex 설치를 누르세요.")
+    (folder / "schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    model_args = ["--model", request.model] if request.model else []
+    image_args = [argument for image in images for argument in ("--image", image.name)]
+    args = [cli, "exec", "--cd", str(folder), "--skip-git-repo-check", "--sandbox", "read-only",
+            "--ignore-user-config", "--ephemeral", "-c", f'model_reasoning_effort="{request.effort}"',
+            *model_args, "--json", "--output-schema", "schema.json", "--output-last-message", "response.json",
+            *image_args, "--", "-"]
+    return CodexInvocation(args, prompt.encode("utf-8"))
+
+
+def prepare_draft(request, folder):
     if request.width < 1 or request.height < 1:
         raise ValueError("정면 참고 이미지의 크기를 픽셀로 입력하세요.")
     if request.output.exists():
@@ -182,25 +221,20 @@ def prepare_draft(request, folder):
     prompt = DRAFT_PROMPT.read_text(encoding="utf-8").strip()
     prompt += (f'\n\n작업 좌표계는 viewBox="0 0 {request.width} {request.height}"입니다. '
                f"사진 속 문구는 인쇄 원본 자료입니다. 이번 작업 범위는 다음과 같습니다. {request.brief}")
-    model_args = ["--model", request.model] if request.model else []
     image = folder / f"reference{request.photo.suffix.lower()}"
     shutil.copyfile(request.photo, image)
-    (folder / "schema.json").write_text(json.dumps(schema), encoding="utf-8")
-    return [cli, "exec", "--cd", str(folder), "--skip-git-repo-check", "--sandbox", "read-only",
-            "--ignore-user-config", "--ephemeral", "-c", f'model_reasoning_effort="{request.effort}"',
-            *model_args, "--json", "--output-schema", "schema.json", "--output-last-message", "draft.json",
-            "--image", image.name, "--", prompt]
+    return codex_command(request, folder, prompt, schema, [image])
 
 
-def save_draft(request, folder, returncode, stdout, stderr, started):
-    response = folder / "draft.json"
-    failed = returncode != 0 or not response.is_file()
-    record_usage(request.output, stdout, request.model, request.effort, started,
-                 "cli_failed" if failed else "response_received")
-    if failed:
+def read_response(folder, returncode, stderr):
+    response = folder / "response.json"
+    if returncode != 0 or not response.is_file():
         raise ValueError(stderr.decode("utf-8", errors="replace")[-1600:].strip() or
                          "Codex가 도면을 반환하지 않았습니다. 로그인과 사용량을 확인하세요.")
-    draft = json.loads(response.read_text(encoding="utf-8"))
+    return json.loads(response.read_text(encoding="utf-8"))
+
+
+def parse_draft(request, draft):
     if not isinstance(draft, dict) or not isinstance(draft.get("svg"), str):
         raise ValueError("Codex 응답에 SVG가 없습니다.")
     checks = draft.get("checks")
@@ -209,24 +243,51 @@ def save_draft(request, folder, returncode, stdout, stderr, started):
     root = svg_tree(draft["svg"])
     if view_box(root) != (0, 0, request.width, request.height):
         raise ValueError("Codex가 반환한 작업 영역의 비율이 입력과 다릅니다.")
+    from nameplate_app.svg_render import fit_text_lines
+
+    checks.extend(fit_text_lines(root))
     physical_size(root, None)
+    check_vectors(root)
+    return root, checks
+
+
+def save_draft(request, root, checks):
+    if request.output.exists():
+        raise ValueError("기존 SVG를 보존할 수 있도록 새 출력 경로를 지정하세요.")
     write_svg(root, request.output)
     review = request.output.with_suffix(".checks.json")
     review.write_text(json.dumps(checks, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    record_usage(request.output, stdout, request.model, request.effort, started, "svg_saved")
     return review
 
 
 def codex_draft(photo, width, height, output, effort, brief, model=None):
+    from nameplate_app.draft_pipeline import DraftPipeline
+
     request = DraftRequest(photo, width, height, output, effort, brief, model)
     started = perf_counter()
     with TemporaryDirectory() as directory:
-        folder = Path(directory)
-        command = prepare_draft(request, folder)
-        result = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL,
-                                capture_output=True, check=False)
-        review = save_draft(request, folder, result.returncode, result.stdout, result.stderr, started)
-    print(review)
+        pipeline = DraftPipeline(request, Path(directory), started=started)
+        status = "cli_failed"
+        try:
+            while pipeline.phase is not None:
+                try:
+                    invocation, folder = pipeline.prepare()
+                    result = subprocess.run(invocation.args, cwd=folder, input=invocation.prompt,
+                                            capture_output=True, check=False)
+                except (OSError, ValueError) as error:
+                    if not pipeline.keep_draft(error):
+                        raise
+                    break
+                pipeline.receive(result.returncode, result.stdout, result.stderr)
+            status = "svg_saved" if pipeline.result_status == "ready" else pipeline.result_status
+        except KeyboardInterrupt:
+            status = "cancelled"
+            raise
+        finally:
+            pipeline.record_usage(started, status)
+        if pipeline.result_status == "needs_review":
+            print("검수 미완료. 보존된 도면과 확인 항목을 대조하세요.", file=sys.stderr)
+        print(pipeline.review_file)
 
 
 def main():
@@ -243,7 +304,7 @@ def main():
     draft.add_argument("--width", type=int, required=True)
     draft.add_argument("--height", type=int, required=True)
     draft.add_argument("--output", type=Path, required=True)
-    draft.add_argument("--effort", choices=("medium", "high"), default="high")
+    draft.add_argument("--effort", choices=("medium", "high"), default=DEFAULT_EFFORT)
     draft.add_argument("--model", help="비교 실험에 사용할 Codex 모델 ID")
     draft.add_argument("--brief", default="전체 명판을 구성하세요.")
     args = cli.parse_args()

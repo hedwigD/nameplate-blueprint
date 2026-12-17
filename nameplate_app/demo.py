@@ -1,14 +1,14 @@
 import json
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtCore import QPointF
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPolygonF, QTransform
-from PySide6.QtSvg import QSvgRenderer
 
 from nameplate import svg_tree, write_svg
 
 from .imaging import save_reference
 from .projects import Project
+from .svg_render import svg_image
 
 
 WIDTH, HEIGHT = 800, 480
@@ -46,16 +46,12 @@ DRAWING = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 480"
 
 
 def demo_images():
-    front = QImage(WIDTH, HEIGHT, QImage.Format.Format_ARGB32_Premultiplied)
-    front.fill(QColor("#485a65"))
-    renderer = QSvgRenderer(DRAWING.encode("utf-8"))
+    front = svg_image(DRAWING, background="#485a65")
     glare = QLinearGradient(0, HEIGHT, WIDTH, 0)
     glare.setColorAt(0, QColor(0, 0, 0, 32))
     glare.setColorAt(0.5, QColor(235, 246, 255, 36))
     glare.setColorAt(1, QColor(8, 26, 38, 20))
     with QPainter(front) as painter:
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        renderer.render(painter, QRectF(front.rect()))
         painter.fillRect(front.rect(), glare)
 
     photo = QImage(990, 620, QImage.Format.Format_RGB32)

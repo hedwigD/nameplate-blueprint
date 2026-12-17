@@ -1,10 +1,43 @@
 [CmdletBinding()]
 param(
-    [switch] $AppOnly
+    [switch] $AppOnly,
+    [switch] $CodexOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+function Install-CodexCli {
+    param([switch] $Standalone)
+
+    $codexBin = Join-Path $env:LOCALAPPDATA 'Programs\OpenAI\Codex\bin'
+    $codex = Join-Path $codexBin 'codex.exe'
+    if (-not (Test-Path -LiteralPath $codex -PathType Leaf) -and -not $Standalone) {
+        $existing = Get-Command codex.exe -ErrorAction SilentlyContinue
+        if ($existing) { $codex = $existing.Source }
+    }
+    if (-not (Test-Path -LiteralPath $codex -PathType Leaf)) {
+        $installer = Join-Path ([IO.Path]::GetTempPath()) ("codex-install-" + [guid]::NewGuid() + ".ps1")
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://chatgpt.com/codex/install.ps1' -OutFile $installer
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer
+            if ($LASTEXITCODE -ne 0) { throw 'The official Codex CLI installer reported a failure.' }
+        }
+        finally {
+            Remove-Item -LiteralPath $installer -ErrorAction SilentlyContinue
+        }
+        if (-not (Test-Path -LiteralPath $codex -PathType Leaf)) {
+            throw "The Codex CLI installer did not create $codex."
+        }
+    }
+    & $codex --version
+    if ($LASTEXITCODE -ne 0) { throw 'Codex CLI could not start.' }
+}
+
+if ($CodexOnly) {
+    Install-CodexCli -Standalone
+    return
+}
 
 function Find-Python313 {
     $probe = "import struct, sys; print(sys.executable) if sys.version_info[:2] == (3, 13) and struct.calcsize('P') == 8 else sys.exit(1)"
@@ -53,7 +86,9 @@ if (-not (Test-Path -LiteralPath $venvPython -PathType Leaf)) {
 if ($LASTEXITCODE -ne 0) { throw 'Rename the existing .venv and rerun the installer for Python 3.13 (64-bit).' }
 
 & $venvPython -m pip install --disable-pip-version-check -r (Join-Path $PSScriptRoot 'requirements.txt')
-if ($LASTEXITCODE -ne 0) { throw 'Installing the Python dependencies failed.' }
+if ($LASTEXITCODE -ne 0) {
+    throw 'Installing the Python dependencies failed. For a Windows long-path error, extract the ZIP to a short path such as %USERPROFILE%\Nameplate and run install.cmd there.'
+}
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
@@ -65,28 +100,7 @@ finally {
 }
 
 if (-not $AppOnly) {
-    $codexBin = Join-Path $env:LOCALAPPDATA 'Programs\OpenAI\Codex\bin'
-    $env:Path = "$codexBin;$env:Path"
-    $codex = Get-Command codex.exe -ErrorAction SilentlyContinue
-    if (-not $codex) {
-        $installer = Join-Path ([IO.Path]::GetTempPath()) ("codex-install-" + [guid]::NewGuid() + ".ps1")
-        try {
-            Invoke-WebRequest -UseBasicParsing -Uri 'https://chatgpt.com/codex/install.ps1' -OutFile $installer
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer
-            if ($LASTEXITCODE -ne 0) { throw 'The official Codex CLI installer reported a failure.' }
-        }
-        finally {
-            Remove-Item -LiteralPath $installer -ErrorAction SilentlyContinue
-        }
-        $codex = Get-Command codex.exe -ErrorAction SilentlyContinue
-        if (-not $codex) { throw 'Codex CLI was installed. Open a new PowerShell window and rerun install.ps1.' }
-    }
-    & $codex.Source --version
-    if ($LASTEXITCODE -ne 0) { throw 'Codex CLI could not start.' }
-    & $codex.Source login status
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host 'Sign in with codex login before generating a drawing. The demo can open now.'
-    }
+    Install-CodexCli
 }
 
 Write-Host 'Setup complete. Run .\start.cmd --demo to view the sample or .\start.cmd to open the app.'

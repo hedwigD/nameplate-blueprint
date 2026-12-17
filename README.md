@@ -6,15 +6,11 @@
 
 ## 새 Windows PC에서 시작하기
 
-1. GitHub에 이 저장소를 열 수 있는 계정으로 로그인하고 **Code → Download ZIP**을 눌러 압축을 풉니다. Git이 설치되어 있으면 복제해도 됩니다.
-2. 압축을 푼 폴더에서 PowerShell을 열고 아래 두 줄을 순서대로 실행합니다.
+1. 받은 배포 ZIP의 압축을 풉니다. GitHub에서 직접 받을 때는 **Code → Download ZIP**을 누릅니다.
+2. 압축을 푼 폴더에서 `install.cmd`를 더블 클릭합니다. 설치 중에는 인터넷 연결이 필요합니다.
+3. 설치가 끝나면 `start.cmd`를 더블 클릭해 앱을 엽니다. 도면을 생성하려면 상단의 **Codex 로그인**을 눌러 브라우저에서 인증합니다. 이미 로그인한 상태면 **로그인됨**이 표시됩니다. **Codex 설치**가 표시되면 먼저 CLI를 설치합니다.
 
-   ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
-   .\start.cmd --demo
-   ```
-
-3. 합성 명판 화면을 확인한 다음 `start.cmd`로 작업 앱을 엽니다. 도면을 생성하기 전에 `codex login status`로 로그인 상태를 확인합니다. 필요한 경우 `codex login`을 실행하고 브라우저에서 인증합니다.
+합성 명판 예제는 PowerShell에서 `.\start.cmd --demo`로 열 수 있습니다.
 
 - [설치 안내서](docs/INSTALL.md)에서 설치되는 항목, 빈 PC 설치 순서, 로그인을 포함한 문제 해결을 확인할 수 있습니다.
 - [화면으로 보는 사용 설명서](docs/USER_GUIDE.md)에서 사진 불러오기부터 Illustrator 저장까지 확인할 수 있습니다.
